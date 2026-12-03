@@ -60,14 +60,14 @@ chmod +x "${SHELLSENSE_DIR}/bin/shellsense" "${REPO_DIR}/hooks/shellsense_hook.s
 # Compile lightweight C helper (optional fast procfs/termios helper; requires libc6-dev/build-essential)
 if command -v gcc >/dev/null 2>&1; then
     echo "[ShellSense 2.0] Compiling native C helper..."
-    if gcc -O2 -Wall -Wextra "${REPO_DIR}/native/shellsense_helper.c" -o "${SHELLSENSE_DIR}/bin/shellsense_helper" 2>/dev/null; then
+    if gcc -O2 -Wall -Wextra "${REPO_DIR}/native/shellsense_helper.c" -lutil -o "${SHELLSENSE_DIR}/bin/shellsense_helper" 2>/dev/null; then
         echo "[ShellSense 2.0] Compiled ${SHELLSENSE_DIR}/bin/shellsense_helper"
     else
         echo "[ShellSense 2.0] NOTE: C headers missing (install build-essential/libc6-dev to enable C helper); using Python procfs fallback."
     fi
 elif command -v cc >/dev/null 2>&1; then
     echo "[ShellSense 2.0] Compiling native C helper with cc..."
-    if cc -O2 "${REPO_DIR}/native/shellsense_helper.c" -o "${SHELLSENSE_DIR}/bin/shellsense_helper" 2>/dev/null; then
+    if cc -O2 "${REPO_DIR}/native/shellsense_helper.c" -lutil -o "${SHELLSENSE_DIR}/bin/shellsense_helper" 2>/dev/null; then
         echo "[ShellSense 2.0] Compiled ${SHELLSENSE_DIR}/bin/shellsense_helper"
     else
         echo "[ShellSense 2.0] NOTE: C headers missing (install build-essential/libc6-dev to enable C helper); using Python procfs fallback."

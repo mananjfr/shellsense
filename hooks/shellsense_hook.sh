@@ -57,6 +57,7 @@ __shellsense_precmd() {
         end_ms="$(__shellsense_now_ms)"
         local cwd="${PWD}"
         local shell_pid="$$"
+        local ks_file="/tmp/.shellsense_ks_${shell_pid}.json"
 
         # Serialize safely via Python and pipe to local collector asynchronously
         (
@@ -64,6 +65,19 @@ __shellsense_precmd() {
 import json, os, sys
 from datetime import datetime, timezone
 from core.pipeline import ShellSensePipeline
+
+ks_stats = None
+ks_path = sys.argv[5]
+if ks_path and os.path.isfile(ks_path):
+    try:
+        with open(ks_path, "r", encoding="utf-8") as fh:
+            ks_stats = json.load(fh)
+    except Exception:
+        ks_stats = None
+    try:
+        os.unlink(ks_path)
+    except OSError:
+        pass
 
 payload = {
     "command": sys.argv[1],
@@ -78,8 +92,10 @@ payload = {
         "LD_LIBRARY_PATH": os.environ.get("LD_LIBRARY_PATH", ""),
     },
 }
+if isinstance(ks_stats, dict) and ks_stats.get("total_keys", 0) >= 2:
+    payload["keystroke_stats"] = ks_stats
 ShellSensePipeline().process_event(payload, persist=True, update_profile=True)
-' "${cmd}" "${last_exit}" "${cwd}" "${shell_pid}" >/dev/null 2>&1
+' "${cmd}" "${last_exit}" "${cwd}" "${shell_pid}" "${ks_file}" >/dev/null 2>&1
         ) &
         disown 2>/dev/null || true
     fi

@@ -222,6 +222,20 @@ def test_tui_ai_advisor_tab_and_shortcut(tmp_path: Path):
             await pilot.pause(0.3)
             assert app.query_one("#main-tabs").active == "tab-ai"
 
+            # Verify one-click model switcher buttons update config cleanly
+            auto_btn = next(
+                bid for bid, tgt in app._model_button_targets.items() if tgt == "auto"
+            )
+            await pilot.click(f"#{auto_btn}")
+            await pilot.pause(0.2)
+            assert app.config["ai_backend"] == "auto"
+            builtin_btn = next(
+                bid for bid, tgt in app._model_button_targets.items() if tgt == "builtin"
+            )
+            await pilot.click(f"#{builtin_btn}")
+            await pilot.pause(0.2)
+            assert app.config["ai_backend"] == "builtin"
+
             await pilot.press("q")
             await pilot.pause()
 

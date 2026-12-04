@@ -28,7 +28,13 @@ from textual.widgets import (
     TabPane,
 )
 
-from core.ai_advisor import AIInsight, LocalAIAdvisor, quick_tip_for_event
+from core.ai_advisor import (
+    AIInsight,
+    LocalAIAdvisor,
+    apply_model_selection,
+    list_available_local_models,
+    quick_tip_for_event,
+)
 from core.history_workflows import HistoryWorkflowAnalyzer
 from core.html_exporter import HTMLExporter
 from core.pipeline import ShellSensePipeline
@@ -221,6 +227,22 @@ class ShellSenseApp(App[None]):
         content-align: left middle;
         color: #b4b2ac;
     }
+    #ai-model-container {
+        height: auto;
+        margin-bottom: 1;
+    }
+    .model-bar-label {
+        width: 8;
+        height: 3;
+        content-align: left middle;
+        color: #8b8a85;
+    }
+    .model-btn {
+        min-width: 8;
+        height: 3;
+        margin-right: 1;
+        padding: 0 1;
+    }
     #ai-output-scroll {
         height: 1fr;
         border-top: solid #2c2c33;
@@ -332,6 +354,9 @@ class ShellSenseApp(App[None]):
         self.exporter = HTMLExporter(storage=self.storage)
         self.ai_advisor = LocalAIAdvisor(storage=self.storage, config=self.config)
         self.last_report_path: Optional[Path] = None
+        self._model_button_targets: Dict[str, str] = {}
+        self._model_btn_seq: int = 0
+        self._cached_ollama_models: List[str] = []
 
     def compose(self) -> ComposeResult:
         yield Header(show_clock=True)
@@ -418,6 +443,15 @@ class ShellSenseApp(App[None]):
                 with Vertical(classes="full-pane"):
                     yield Static("LOCAL AI SECURITY ADVISOR — EXPLANATIONS, TIPS & GUIDE", classes="pane-title")
                     yield Static("Probing local AI backend...", id="ai-status-banner")
+                    with Vertical(id="ai-model-container"):
+                        for row_idx, chunk in enumerate(self._model_choice_rows(probe_ollama=False)):
+                            with Horizontal(classes="setting-row"):
+                                if row_idx == 0:
+                                    yield Label("Model:", classes="model-bar-label")
+                                else:
+                                    yield Label("", classes="model-bar-label")
+                                for lbl, target in chunk:
+                                    yield self._make_model_button(lbl, target)
                     with Horizontal(classes="setting-row"):
                         yield Button("Analyze All", id="btn-ai-full", variant="primary")
                         yield Button("Explain Event [a]", id="btn-ai-explain", variant="success")
@@ -445,6 +479,8 @@ class ShellSenseApp(App[None]):
             self._prepare_demo_queue()
         self._load_and_render(force=True)
         self._update_ai_status_banner(auto_start=False)
+        if str(self.config.get("ai_backend", "auto")).lower() != "builtin":
+            self._probe_and_populate_models()
         self.set_interval(self.poll_interval, self._on_tick)
 
     def _init_tables(self) -> None:
@@ -848,8 +884,110 @@ class ShellSenseApp(App[None]):
         if event.switch.id == "sw-demo" and event.value != self.demo_running:
             self.action_toggle_demo()
 
-    def _update_ai_status_banner(self, auto_start: bool = False) -> None:
-        status = self.ai_advisor.detect_status(auto_start=auto_start)
+    def _build_model_choices(self, probe_ollama: bool = False) -> List[tuple[str, str]]:
+        choices: List[tuple[str, str]] = [("Auto", "auto")]
+        avail = list_available_local_models(storage=self.storage, probe_ollama=probe_ollama)
+        ol_models = avail["ollama"] if probe_ollama else self._cached_ollama_models
+        seen = {"auto", "builtin"}
+        for name in ol_models:
+            if name not in seen:
+                seen.add(name)
+                choices.append((name, name))
+        for g_name in avail["gguf"]:
+            if g_name not in seen:
+                seen.add(g_name)
+                short_lbl = g_name[:22] + "…" if len(g_name) > 23 else g_name
+                choices.append((short_lbl, g_name))
+        choices.append(("Built-in", "builtin"))
+        return choices
+
+    def _model_choice_rows(self, probe_ollama: bool = False, per_row: int = 4) -> List[List[tuple[str, str]]]:
+        choices = self._build_model_choices(probe_ollama=probe_ollama)
+        return [choices[i:i + per_row] for i in range(0, len(choices), per_row)]
+
+    def _make_model_button(self, lbl: str, target: str) -> Button:
+        self._model_btn_seq += 1
+        btn_id = f"btn-model-{self._model_btn_seq}"
+        self._model_button_targets[btn_id] = target
+        variant = "primary" if self._is_model_target_active(target) else "default"
+        return Button(lbl, id=btn_id, variant=variant, classes="model-btn")
+
+    def _is_model_target_active(self, target: str) -> bool:
+        backend = str(self.config.get("ai_backend", "auto")).lower()
+        model = str(self.config.get("ai_model", "auto")).strip()
+        if target == "auto":
+            return backend == "auto" and model == "auto"
+        if target == "builtin":
+            return backend == "builtin"
+        return model == target
+
+    def _sync_model_button_variants(self) -> None:
+        for btn_id, target in self._model_button_targets.items():
+            try:
+                btn = self.query_one(f"#{btn_id}", Button)
+                btn.variant = "primary" if self._is_model_target_active(target) else "default"
+            except Exception:
+                pass
+
+    async def _rebuild_model_buttons(self) -> None:
+        try:
+            box = self.query_one("#ai-model-container", Vertical)
+        except Exception:
+            return
+        await box.remove_children()
+        self._model_button_targets.clear()
+        for row_idx, chunk in enumerate(self._model_choice_rows(probe_ollama=False)):
+            widgets: List[Any] = [
+                Label("Model:" if row_idx == 0 else "", classes="model-bar-label")
+            ]
+            for lbl, target in chunk:
+                widgets.append(self._make_model_button(lbl, target))
+            await box.mount(Horizontal(*widgets, classes="setting-row"))
+
+    def _probe_and_populate_models(self) -> None:
+        def _probe() -> None:
+            ol = list_available_local_models(storage=self.storage, probe_ollama=True)["ollama"]
+            if ol and ol != self._cached_ollama_models:
+                self._cached_ollama_models = ol
+                try:
+                    self.call_from_thread(self.run_worker, self._rebuild_model_buttons())
+                except Exception:
+                    pass
+
+        self.run_worker(_probe, thread=True, exclusive=False)
+
+    def _switch_model(self, target: str) -> None:
+        cfg = apply_model_selection(
+            storage=self.storage,
+            target=target,
+            ollama_models=self._cached_ollama_models,
+        )
+        self.config = cfg
+        self.ai_advisor.config = dict(cfg)
+        for widget_id, key in (
+            ("#in-ai-backend", "ai_backend"),
+            ("#in-ai-model", "ai_model"),
+            ("#in-ai-endpoint", "ai_endpoint"),
+        ):
+            try:
+                self.query_one(widget_id, Input).value = str(cfg.get(key, ""))
+            except Exception:
+                pass
+        self._sync_model_button_variants()
+        self.notify(f"Switched AI model to {target}")
+
+        def _refresh_banner() -> None:
+            status = self.ai_advisor.detect_status(
+                auto_start=bool(self.config.get("ai_auto_start", True))
+            )
+            try:
+                self.call_from_thread(self._set_ai_status_banner, status)
+            except Exception:
+                pass
+
+        self.run_worker(_refresh_banner, thread=True, exclusive=False)
+
+    def _set_ai_status_banner(self, status: Any) -> None:
         if status.generative_llm_available:
             text = (
                 f"[bold #7fb069]local ai ready[/]  •  [#e09f5a]{status.selected_model}[/] "
@@ -864,6 +1002,10 @@ class ShellSenseApp(App[None]):
             self.query_one("#ai-status-banner", Static).update(text)
         except Exception:
             pass
+
+    def _update_ai_status_banner(self, auto_start: bool = False) -> None:
+        status = self.ai_advisor.detect_status(auto_start=auto_start)
+        self._set_ai_status_banner(status)
 
     def _render_ai_insight(self, insight: AIInsight) -> None:
         blocks: List[str] = [
@@ -999,6 +1141,8 @@ class ShellSenseApp(App[None]):
         elif bid == "btn-ai-ask":
             q = self.query_one("#in-ai-ask", Input).value.strip()
             self._run_ai_task("ask", question=q)
+        elif bid and bid.startswith("btn-model-") and bid in self._model_button_targets:
+            self._switch_model(self._model_button_targets[bid])
         elif bid == "btn-save-cfg":
             try:
                 alert_t = int(self.query_one("#in-alert-thresh", Input).value.strip())
@@ -1023,6 +1167,7 @@ class ShellSenseApp(App[None]):
                 self.config["ai_endpoint"] = ai_endpoint
                 self.storage.save_config(self.config)
                 self.ai_advisor.config = dict(self.config)
+                self._sync_model_button_variants()
                 self._update_ai_status_banner(auto_start=False)
                 self.query_one("#settings-status", Static).update("[green]Settings saved to config.json.[/]")
                 self.notify("Settings saved.")

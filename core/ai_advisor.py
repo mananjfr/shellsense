@@ -368,6 +368,68 @@ def is_local_endpoint(endpoint: str) -> bool:
     return host in LOCAL_HOSTS
 
 
+def list_available_local_models(
+    storage: Optional[LocalStorage] = None,
+    probe_ollama: bool = True,
+) -> Dict[str, List[str]]:
+    """Return available local Ollama and GGUF models without starting servers."""
+    st = storage or LocalStorage()
+    gguf_dir = st.root / "models"
+    gguf_models = (
+        sorted(p.stem for p in gguf_dir.glob("*.gguf") if p.is_file() and p.stat().st_size > 1_000_000)
+        if gguf_dir.exists()
+        else []
+    )
+    ollama_models: List[str] = []
+    if probe_ollama:
+        try:
+            data = _http_json("http://127.0.0.1:11434/api/tags", timeout=0.8)
+            ollama_models = [
+                str(m.get("name"))
+                for m in (data.get("models") or [])
+                if isinstance(m, dict) and m.get("name")
+            ]
+        except Exception:
+            ollama_models = []
+    return {"ollama": ollama_models, "gguf": gguf_models}
+
+
+def apply_model_selection(
+    storage: LocalStorage,
+    target: str,
+    ollama_models: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """Update and save config.json for the selected local AI model target."""
+    clean_target = (target or "auto").strip()
+    cfg = storage.load_config()
+    avail = list_available_local_models(storage=storage, probe_ollama=ollama_models is None)
+    ol_list = ollama_models if ollama_models is not None else avail["ollama"]
+    gguf_set = set(avail["gguf"])
+
+    lower = clean_target.lower()
+    if lower == "auto":
+        cfg["ai_backend"] = "auto"
+        cfg["ai_endpoint"] = "http://127.0.0.1:11434"
+        cfg["ai_model"] = "auto"
+    elif lower == "builtin":
+        cfg["ai_backend"] = "builtin"
+        cfg["ai_model"] = "auto"
+    elif clean_target in ol_list or ":" in clean_target:
+        cfg["ai_backend"] = "ollama"
+        cfg["ai_endpoint"] = "http://127.0.0.1:11434"
+        cfg["ai_model"] = clean_target
+    elif (clean_target[:-5] if clean_target.endswith(".gguf") else clean_target) in gguf_set or clean_target.endswith(".gguf"):
+        gguf_name = clean_target[:-5] if clean_target.endswith(".gguf") else clean_target
+        cfg["ai_backend"] = "openai_local"
+        cfg["ai_endpoint"] = "http://127.0.0.1:8080"
+        cfg["ai_model"] = gguf_name
+    else:
+        cfg["ai_model"] = clean_target
+
+    storage.save_config(cfg)
+    return cfg
+
+
 @dataclass
 class AIStatus:
     """Current availability and configuration of local AI backends."""

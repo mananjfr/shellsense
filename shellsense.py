@@ -11,7 +11,9 @@ from core.ai_advisor import (
     DEFAULT_RECOMMENDED_MODEL,
     AIInsight,
     LocalAIAdvisor,
+    apply_model_selection,
     find_ollama_binary,
+    list_available_local_models,
     setup_local_llamacpp,
     setup_local_ollama,
 )
@@ -131,50 +133,16 @@ def main(argv: list[str] | None = None) -> int:
         advisor = LocalAIAdvisor(storage=storage)
         cfg = storage.load_config()
         status = advisor.detect_status(auto_start=False)
-        ollama_models = advisor._probe_ollama("http://127.0.0.1:11434") or []
-        gguf_dir = storage.root / "models"
-        gguf_models = (
-            sorted(p.stem for p in gguf_dir.glob("*.gguf") if p.is_file() and p.stat().st_size > 1_000_000)
-            if gguf_dir.exists()
-            else []
-        )
+        avail = list_available_local_models(storage=storage, probe_ollama=True)
         print(f"Configured : backend={cfg.get('ai_backend', 'auto')}, model={cfg.get('ai_model', 'auto')}")
         print(f"Active Now : {status.selected_model} ({status.active_backend} @ {status.endpoint})")
-        print("Ollama     :", ", ".join(ollama_models) if ollama_models else "(not running or none installed)")
-        print("Local GGUF :", ", ".join(gguf_models) if gguf_models else "(none in ~/.shellsense/models)")
+        print("Ollama     :", ", ".join(avail["ollama"]) if avail["ollama"] else "(not running or none installed)")
+        print("Local GGUF :", ", ".join(avail["gguf"]) if avail["gguf"] else "(none in ~/.shellsense/models)")
         print("\nSwitch anytime with: shellsense --set-model <model-name>  (or 'auto' / 'builtin')")
         return 0
 
     if args.set_model:
-        target = args.set_model.strip()
-        cfg = storage.load_config()
-        advisor = LocalAIAdvisor(storage=storage, config=cfg)
-        ollama_models = advisor._probe_ollama("http://127.0.0.1:11434") or []
-        gguf_dir = storage.root / "models"
-        gguf_stems = (
-            {p.stem: p for p in gguf_dir.glob("*.gguf") if p.is_file()}
-            if gguf_dir.exists()
-            else {}
-        )
-        if target.lower() == "auto":
-            cfg["ai_backend"] = "auto"
-            cfg["ai_endpoint"] = "http://127.0.0.1:11434"
-            cfg["ai_model"] = "auto"
-        elif target.lower() == "builtin":
-            cfg["ai_backend"] = "builtin"
-            cfg["ai_model"] = "auto"
-        elif target in ollama_models or ":" in target:
-            cfg["ai_backend"] = "ollama"
-            cfg["ai_endpoint"] = "http://127.0.0.1:11434"
-            cfg["ai_model"] = target
-        elif (target[:-5] if target.endswith(".gguf") else target) in gguf_stems or target.endswith(".gguf"):
-            gguf_name = target[:-5] if target.endswith(".gguf") else target
-            cfg["ai_backend"] = "openai_local"
-            cfg["ai_endpoint"] = "http://127.0.0.1:8080"
-            cfg["ai_model"] = gguf_name
-        else:
-            cfg["ai_model"] = target
-        storage.save_config(cfg)
+        cfg = apply_model_selection(storage=storage, target=args.set_model)
         new_status = LocalAIAdvisor(storage=storage, config=cfg).detect_status()
         print(f"Saved model setting -> backend={cfg['ai_backend']}, model={cfg['ai_model']}")
         print(f"Active Now          -> {new_status.selected_model} ({new_status.active_backend} @ {new_status.endpoint})")

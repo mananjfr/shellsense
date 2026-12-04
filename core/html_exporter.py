@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+import re
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
@@ -15,6 +16,46 @@ from core.storage import LocalStorage
 
 def _esc(val: Any) -> str:
     return html.escape(str(val if val is not None else ""))
+
+
+def _format_rich_text(val: Any) -> str:
+    """Escape HTML and format inline `code`, **bold**, and [Tag] badges cleanly."""
+    escaped = _esc(val)
+    escaped = re.sub(r"^\[([^\]]+)\]\s*", r"<span class='tag'>\1</span> ", escaped)
+    escaped = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", escaped)
+    escaped = re.sub(r"`([^`]+)`", r"<code class='pill'>\1</code>", escaped)
+    return escaped
+
+
+def _format_llm_markdown(text: str) -> str:
+    """Render short LLM commentary into clean HTML paragraphs and bullet lists."""
+    parts: List[str] = []
+    in_list = False
+    for raw in (text or "").splitlines():
+        s = raw.strip()
+        if not s:
+            if in_list:
+                parts.append("</ul>")
+                in_list = False
+            continue
+        if s.startswith(("- ", "* ")):
+            if not in_list:
+                parts.append("<ul class='factors'>")
+                in_list = True
+            parts.append(f"<li>{_format_rich_text(s[2:].strip())}</li>")
+        elif s.startswith("#"):
+            if in_list:
+                parts.append("</ul>")
+                in_list = False
+            parts.append(f"<p><strong>{_format_rich_text(s.lstrip('#').strip())}</strong></p>")
+        else:
+            if in_list:
+                parts.append("</ul>")
+                in_list = False
+            parts.append(f"<p>{_format_rich_text(s)}</p>")
+    if in_list:
+        parts.append("</ul>")
+    return "".join(parts)
 
 
 def _severity_color(sev: str) -> str:
@@ -136,21 +177,23 @@ class HTMLExporter:
         )
         ai_chains_html = (
             "<ul class='factors'>"
-            + "".join(f"<li>{_esc(c)}</li>" for c in ai_insight.attack_chains)
+            + "".join(f"<li>{_format_rich_text(c)}</li>" for c in ai_insight.attack_chains)
             + "</ul>"
             if ai_insight.attack_chains
-            else "<p class='muted'>No multi-step attack chains correlated across current events.</p>"
+            else "<p class='muted'>No multi-step risky patterns found in this session.</p>"
         )
         ai_tips_html = (
             "<ol class='factors'>"
-            + "".join(f"<li>{_esc(t)}</li>" for t in ai_insight.tips_and_guide)
+            + "".join(f"<li>{_format_rich_text(t)}</li>" for t in ai_insight.tips_and_guide)
             + "</ol>"
             if ai_insight.tips_and_guide
-            else "<p class='muted'>No additional remediation tips.</p>"
+            else "<p class='muted'>Everything looks normal — no extra fixes needed.</p>"
         )
         ai_llm_block = (
-            f"<h3>Local LLM Commentary ({_esc(ai_insight.model_used)})</h3>"
-            f"<pre class='wf-code'>{_esc(ai_insight.raw_response)}</pre>"
+            f"<div class='llm-box'>"
+            f"<h3 style='font-size:0.95rem;color:#18181b;margin:0 0 8px 0'>Local AI Summary ({_esc(ai_insight.model_used)})</h3>"
+            f"{_format_llm_markdown(ai_insight.raw_response)}"
+            f"</div>"
             if ai_insight.raw_response
             else ""
         )
@@ -331,7 +374,34 @@ class HTMLExporter:
     }}
     .sub {{ font-size: 0.76rem; color: var(--muted); margin-top: 4px; }}
     .factors {{ margin: 0; padding-left: 18px; }}
-    .factors li {{ margin-bottom: 3px; }}
+    .factors li {{ margin-bottom: 6px; }}
+    .pill {{
+      background: #efede7;
+      border: 1px solid #d6d3cd;
+      border-radius: 3px;
+      padding: 1px 5px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 0.84em;
+      color: #18181b;
+    }}
+    .tag {{
+      display: inline-block;
+      background: #e7e5df;
+      color: #3f3f46;
+      border-radius: 3px;
+      padding: 1px 6px;
+      font-size: 0.76rem;
+      font-weight: 600;
+      margin-right: 4px;
+    }}
+    .llm-box {{
+      margin-top: 14px;
+      padding: 12px 14px;
+      background: #f9f8f5;
+      border: 1px solid var(--border);
+      border-radius: 3px;
+    }}
+    .llm-box p {{ margin: 0 0 6px 0; }}
     .muted {{ color: var(--muted); }}
     .wf-grid {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px; }}
     .wf-card {{ background: var(--inset); border: 1px solid var(--border); border-radius: 2px; padding: 12px; }}
@@ -352,7 +422,7 @@ class HTMLExporter:
   <div class="container">
     <header>
       <div>
-        <h1>ShellSense 2.0 — Terminal Security &amp; Behavior Report</h1>
+        <h1>ShellSense — Terminal Security &amp; Behavior Report</h1>
         <div class="meta">100% Local Offline Analysis · Privacy-First Redacted Logs</div>
       </div>
       <div class="meta">Report Date: <strong>{_esc(report_date)}</strong> · Generated: {_esc(generated_at)}</div>
@@ -382,11 +452,11 @@ class HTMLExporter:
       <p>{_esc(ai_insight.summary)}</p>
       <div class="grid-2" style="margin-bottom:0">
         <div>
-          <h3 style="font-size:0.95rem;color:#b45309;margin:8px 0">Correlated Attack Chains &amp; Patterns</h3>
+          <h3 style="font-size:0.95rem;color:#b45309;margin:8px 0">What Patterns Were Spotted</h3>
           {ai_chains_html}
         </div>
         <div>
-          <h3 style="font-size:0.95rem;color:#3f6212;margin:8px 0">Prioritized Tips &amp; Hardening Guide</h3>
+          <h3 style="font-size:0.95rem;color:#3f6212;margin:8px 0">Simple Next Steps &amp; Prioritized Tips</h3>
           {ai_tips_html}
         </div>
       </div>

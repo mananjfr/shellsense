@@ -1147,9 +1147,8 @@ class LocalAIAdvisor:
         )
         if has_post_sensitive_net or (has_sensitive_read and has_raw_ip_net):
             chains.append(
-                "Recon -> Potential Exfiltration Chain: Sensitive file/directory access "
-                "(e.g., /etc/passwd, ~/.ssh) was followed by outbound network activity to a "
-                "raw IP or non-standard port."
+                "Possible Data Leak (Exfiltration): A private file like `/etc/passwd` or `~/.ssh` "
+                "was read right before sending data to an unknown network address."
             )
 
         has_remote_exec = any(
@@ -1163,17 +1162,16 @@ class LocalAIAdvisor:
         has_paste = any(_is_paste_burst(e.get("keystroke_dynamics")) for e in evs)
         if (has_remote_exec or has_obf) and has_paste:
             chains.append(
-                "Paste-Burst + Unverified Execution: Remote pipe-to-shell or base64-decoded "
-                "payload was entered at paste-burst speed (0 corrections) — high risk of "
-                "unreviewed script or clipboard-hijack execution."
+                "Pasted Script Warning (Paste-Burst): A downloaded or hidden (`base64`) script "
+                "was copy-pasted and run instantly without editing — always check scripts first."
             )
 
         has_ld = any((e.get("env_analysis") or {}).get("ld_injection_detected") for e in evs)
         has_path = any((e.get("env_analysis") or {}).get("path_hijack_detected") for e in evs)
         if has_ld or has_path:
             chains.append(
-                "Execution Environment Hijacking: Modified LD_PRELOAD/LD_LIBRARY_PATH or "
-                "unsafe PATH (/tmp/.) can intercept normal commands or inject malicious shared libraries."
+                "App Hijacking Risk: `PATH` or `LD_PRELOAD` was changed to point to `/tmp` or `.`, "
+                "which can trick normal commands into running fake code."
             )
 
         has_priv_change = any(
@@ -1184,8 +1182,8 @@ class LocalAIAdvisor:
         has_sudo_spike = any((e.get("behavior_analysis") or {}).get("sudo_spike") for e in evs)
         if has_priv_change and has_sudo_spike:
             chains.append(
-                "Privilege Escalation & Persistence Surface: A sudden sudo spike occurred alongside "
-                "local account/sudoers or SSH daemon changes."
+                "Admin & Login Changes: A sudden spike in `sudo` usage happened alongside user "
+                "account or SSH login settings changes."
             )
 
         return chains
@@ -1281,19 +1279,18 @@ class LocalAIAdvisor:
 
         if any((e.get("redaction") or {}).get("has_leak") for e in events):
             tips.append(
-                "[Secrets] Rotate/revoke any tokens, passwords, or keys flagged by Secret Redactor "
-                "(GitHub `ghp_`, AWS `AKIA`, API keys, Bearer tokens). Prefer `.env` files (`chmod 600`) "
-                "or `--token-file` / stdin instead of CLI arguments so secrets stay out of `ps` and `~/.bash_history`."
+                "[Secrets] A password or API key was typed in a command. Change or revoke that key "
+                "right away, and store secrets in a private `.env` file (`chmod 600`) instead of typing them."
             )
         if any((e.get("env_analysis") or {}).get("ld_injection_detected") for e in events):
             tips.append(
-                "[Env Injection] Clear injected library paths (`unset LD_PRELOAD LD_LIBRARY_PATH`), "
-                "audit `~/.bashrc`, `~/.profile`, and `/etc/ld.so.preload`, and verify any shared object under `/tmp`."
+                "[Env Injection] Something changed how apps load libraries. Run `unset LD_PRELOAD "
+                "LD_LIBRARY_PATH` to clear it and check `~/.bashrc` for unfamiliar lines."
             )
         if any((e.get("env_analysis") or {}).get("path_hijack_detected") for e in events):
             tips.append(
-                "[PATH Hygiene] Remove writable directories (`/tmp`, `/var/tmp`, `.`) from `PATH`. "
-                "Verify system binaries resolve cleanly via `which -a ls sudo ssh`."
+                "[PATH Safety] Remove temporary folders like `/tmp` or `.` from your `PATH` so "
+                "normal commands cannot be replaced by fake files."
             )
         if any(
             (e.get("risk_details") or {}).get("is_remote_exec")
@@ -1301,8 +1298,8 @@ class LocalAIAdvisor:
             for e in events
         ):
             tips.append(
-                "[Safe Execution] Replace `curl ... | bash` or `base64 -d | bash` with two-step "
-                "inspection: download to a file, inspect the script contents and SHA-256 checksum, then execute."
+                "[Safe Scripts] Do not run internet scripts directly (`curl ... | bash`). "
+                "Save the file first, read what it does, and only run it if you trust it."
             )
         if any(
             (e.get("network_analysis") or {}).get("raw_ip_destination")
@@ -1310,9 +1307,8 @@ class LocalAIAdvisor:
             for e in events
         ):
             tips.append(
-                "[Network Audit] Inspect active connections (`ss -tunap`), check outbound firewall rules "
-                "(`sudo ufw status verbose`), and confirm whether file transfers after reading `/etc/passwd` "
-                "or `~/.ssh` were authorized."
+                "[Network Check] Data was sent to a raw IP or unusual port. Check active connections "
+                "with `ss -tunap` and make sure that transfer was yours."
             )
         if any(
             "account_change" in ((e.get("system_impact") or {}).get("impacts") or [])
@@ -1320,27 +1316,27 @@ class LocalAIAdvisor:
             for e in events
         ):
             tips.append(
-                "[System & SSH Hardening] Verify authorized sudo users (`getent group sudo`), review "
-                "`/etc/ssh/sshd_config` (`sshd -t`), and check `journalctl -xeu sshd`."
+                "[Accounts & SSH] Double-check who has admin access (`getent group sudo`) and confirm "
+                "any SSH settings changes were intended."
             )
         if any(
             "chmod" in str(e.get("command", "")).lower() and "777" in str(e.get("command", ""))
             for e in events
         ):
             tips.append(
-                "[Least Privilege Permissions] Never apply `chmod -R 777` (especially on `/etc`). "
-                "Restore restrictive permissions (`755` for dirs, `644` for configs, `600` for keys)."
+                "[File Permissions] Avoid `chmod -R 777` (especially on `/etc`) because it lets anyone "
+                "edit system files. Use `755` for folders and `644` or `600` for files."
             )
         if any(_is_paste_burst(e.get("keystroke_dynamics")) for e in events):
             tips.append(
-                "[Paste Safety] Several risky commands were entered as instant paste bursts. Enable "
-                "bracketed paste in your terminal and review pasted lines before running."
+                "[Copy-Paste Safety] Commands were pasted and run immediately. Always read pasted "
+                "commands carefully before pressing Enter."
             )
         if history_analysis.workflows:
-            names = ", ".join(w.suggested_name for w in history_analysis.workflows[:4])
+            names = ", ".join(f"`{w.suggested_name}`" for w in history_analysis.workflows[:4])
             tips.append(
-                f"[Workflow Productivity] ShellSense detected repeated command sequences that can be "
-                f"simplified into shell aliases/functions ({names}) — see Tab 5 (History & Workflows)."
+                f"[Shortcuts] You repeated the same commands often — save time with the suggested "
+                f"aliases ({names}) shown below."
             )
         if history_analysis.failed_commands:
             tips.append(

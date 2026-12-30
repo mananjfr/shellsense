@@ -2,6 +2,11 @@
 
 A local, privacy-first Linux terminal security and behavior analyzer with an interactive Textual TUI, non-intrusive Bash hook, explainable risk scoring, and offline local AI analysis.
 
+<p align="center">
+  <a href="media/demo.mp4"><img src="media/demo.gif" width="480" alt="ShellSense demo: risky commands scored and explained in the terminal dashboard"></a><br>
+  <a href="media/demo.mp4">Watch the full-quality video</a>
+</p>
+
 ## Features
 - **Real-Time Bash Hook (`hooks/shellsense_hook.sh`):** Captures executed commands, exit codes, working directories, and sensitive environment variables while filtering terminal integration internals.
 - **In-Memory Secret Redaction (`core/redactor.py`):** Masks API keys, tokens, auth headers, and high-entropy secrets before anything is written to disk.

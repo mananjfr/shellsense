@@ -19,42 +19,60 @@ if [[ -z "${SHELLSENSE_PYTHON:-}" ]]; then
     fi
 fi
 
-__shellsense_cmd=""
-__shellsense_cmd_start_ms=""
-__shellsense_in_prompt=0
+__shellsense_first_cmd=""   # first simple command seen by the DEBUG trap (fallback only)
+__shellsense_armed=0         # 1 from the moment a typed line starts until the next prompt
+__shellsense_last_num=""     # history number of the last line already handled
+__shellsense_ready=0
 
-__shellsense_now_ms() {
-    if [[ -r /proc/uptime ]]; then
-        awk '{printf "%.0f", $1 * 1000}' /proc/uptime 2>/dev/null || date +%s000
-    else
-        date +%s000
-    fi
-}
+# PS0 is expanded once, only when a typed line is about to run. The array
+# subscript is arithmetic, so it sets the flag in the current shell and prints nothing.
+PS0="${PS0:-}"'${__shellsense_ps0[__shellsense_armed=1,0]-}'
+
+# Ignoring duplicates would stop the history number advancing on a repeated
+# command, so keep only the "ignorespace" part of HISTCONTROL.
+case ":${HISTCONTROL:-}:" in
+    *:ignoreboth:*|*:ignorespace:*) HISTCONTROL=ignorespace ;;
+    *) HISTCONTROL="" ;;
+esac
 
 __shellsense_preexec() {
-    # Ignore hook-internal commands, prompt functions, and terminal shell integration
-    [[ "${__shellsense_in_prompt}" -eq 1 ]] && return 0
+    [[ "${__shellsense_armed}" -eq 1 ]] || return 0
+    [[ -n "${__shellsense_first_cmd}" ]] && return 0
     [[ ${#FUNCNAME[@]} -gt 1 ]] && return 0
-    local cmd="${BASH_COMMAND}"
-    case "${cmd}" in
-        __shellsense_*|PROMPT_COMMAND*|*_ksi_*|*KITTY_BASH_*|__vte_*|__bp_*|__starship_*) return 0 ;;
+    case "${BASH_COMMAND}" in
+        __shellsense_*) return 0 ;;
     esac
-    if [[ -z "${__shellsense_cmd}" ]]; then
-        __shellsense_cmd="${cmd}"
-        __shellsense_cmd_start_ms="$(__shellsense_now_ms)"
-    fi
+    __shellsense_first_cmd="${BASH_COMMAND}"
 }
 
 __shellsense_precmd() {
     local last_exit=$?
-    __shellsense_in_prompt=1
+    local ran="${__shellsense_armed}"
+    local first="${__shellsense_first_cmd}"
+    __shellsense_armed=0
+    __shellsense_first_cmd=""
 
-    local cmd="${__shellsense_cmd}"
-    __shellsense_cmd=""
+    # History holds the full typed line (pipes, chains, subshells included)
+    local entry num="" line="" cmd=""
+    entry="$(HISTTIMEFORMAT='' builtin history 1 2>/dev/null)"
+    if [[ "${entry}" =~ ^[[:space:]]*([0-9]+)[*\ ]\ (.*)$ ]]; then
+        num="${BASH_REMATCH[1]}"
+        line="${BASH_REMATCH[2]}"
+    fi
+
+    # The first prompt only records where history currently ends
+    if [[ "${__shellsense_ready}" -eq 1 && "${ran}" -eq 1 ]]; then
+        if [[ -n "${num}" && "${num}" != "${__shellsense_last_num}" ]]; then
+            cmd="${line}"
+        else
+            # Kept out of history (leading space, HISTIGNORE, history off)
+            cmd="${first}"
+        fi
+    fi
+    __shellsense_ready=1
+    __shellsense_last_num="${num}"
 
     if [[ -n "${cmd}" ]]; then
-        local end_ms
-        end_ms="$(__shellsense_now_ms)"
         local cwd="${PWD}"
         local shell_pid="$$"
         local ks_file="/tmp/.shellsense_ks_${shell_pid}.json"
@@ -100,7 +118,6 @@ ShellSensePipeline().process_event(payload, persist=True, update_profile=True)
         disown 2>/dev/null || true
     fi
 
-    __shellsense_in_prompt=0
     return "${last_exit}"
 }
 
@@ -112,5 +129,4 @@ else
     PROMPT_COMMAND="__shellsense_precmd"
 fi
 
-__shellsense_cmd=""
 trap '__shellsense_preexec' DEBUG

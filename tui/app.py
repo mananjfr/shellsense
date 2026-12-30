@@ -37,6 +37,7 @@ from core.ai_advisor import (
 )
 from core.history_workflows import HistoryWorkflowAnalyzer
 from core.html_exporter import HTMLExporter
+from core.keystroke_dynamics import LEARNING_SAMPLES
 from core.pipeline import ShellSensePipeline
 from core.storage import LocalStorage
 from demo.simulate_events import build_demo_events
@@ -318,13 +319,12 @@ class ShellSenseApp(App[None]):
 
     BINDINGS = [
         Binding("1", "switch_tab('tab-monitor')", "1:Monitor"),
-        Binding("2", "switch_tab('tab-security')", "2:Security"),
-        Binding("3", "switch_tab('tab-behavior')", "3:Behavior"),
-        Binding("4", "switch_tab('tab-sysnet')", "4:Sys/Net"),
-        Binding("5", "switch_tab('tab-workflows')", "5:Workflows"),
-        Binding("6", "switch_tab('tab-reports')", "6:Reports"),
-        Binding("7", "switch_tab('tab-settings')", "7:Settings"),
-        Binding("8", "switch_tab('tab-ai')", "8:AI"),
+        Binding("2", "switch_tab('tab-ai')", "2:AI"),
+        Binding("3", "switch_tab('tab-security')", "3:Security"),
+        Binding("4", "switch_tab('tab-behavior')", "4:Typing"),
+        Binding("5", "switch_tab('tab-sysnet')", "5:Sys/Net"),
+        Binding("6", "switch_tab('tab-settings')", "6:Settings"),
+        Binding("f", "toggle_alerts", "Alerts only"),
         Binding("a", "ai_explain_selected", "AI Explain"),
         Binding("e", "export_html", "Export HTML"),
         Binding("d", "toggle_demo", "Demo Sim"),
@@ -342,12 +342,14 @@ class ShellSenseApp(App[None]):
         self.storage = storage or LocalStorage()
         self.config = self.storage.load_config()
         self.events: List[Dict[str, Any]] = []
+        self.start_in_demo = start_in_demo
         self.demo_running: bool = start_in_demo or bool(self.config.get("demo_mode", False))
         self.poll_interval = poll_interval
         self._demo_queue: List[Dict[str, Any]] = []
         self._demo_pipeline: Optional[ShellSensePipeline] = None
         self._last_event_count: int = -1
         self._selected_event: Optional[Dict[str, Any]] = None
+        self.alerts_only: bool = False
         self._ai_busy: bool = False
         self._ai_tab_loaded: bool = False
         self.history_analyzer = HistoryWorkflowAnalyzer()
@@ -365,81 +367,13 @@ class ShellSenseApp(App[None]):
             with TabPane("1 Monitor", id="tab-monitor"):
                 with Horizontal(classes="split-row"):
                     with Vertical(classes="left-pane"):
-                        yield Static("LIVE TERMINAL EVENT FEED (↑/↓ select)", classes="pane-title")
+                        yield Static("LIVE TERMINAL EVENT FEED (↑/↓ select)", classes="pane-title", id="feed-title")
                         yield DataTable(id="monitor-table", cursor_type="row")
                     with VerticalScroll(classes="right-pane"):
                         yield Static("EXPLAINABILITY & RISK BREAKDOWN", classes="pane-title")
                         yield Static("Select an event to inspect risk factors.", id="monitor-detail")
 
-            with TabPane("2 Security & Leaks", id="tab-security"):
-                with Horizontal(classes="split-row"):
-                    with Vertical(classes="left-pane"):
-                        yield Static("ALERTS, PAYLOADS & REDACTED SECRET LEAKS", classes="pane-title")
-                        yield DataTable(id="security-table", cursor_type="row")
-                    with VerticalScroll(classes="right-pane"):
-                        yield Static("ALERT FORENSICS", classes="pane-title")
-                        yield Static("Select a flagged event to inspect leak/payload details.", id="security-detail")
-
-            with TabPane("3 Behavior & Keystrokes", id="tab-behavior"):
-                with VerticalScroll(classes="full-pane"):
-                    yield Static("USER BEHAVIOR BASELINE VS CURRENT SESSION & KEYSTROKE DYNAMICS", classes="pane-title")
-                    yield Static("", id="behavior-panel")
-
-            with TabPane("4 Sys / Net / Env", id="tab-sysnet"):
-                with Horizontal(classes="split-row"):
-                    with Vertical(classes="left-pane"):
-                        yield Static("OUTBOUND SOCKET CORRELATIONS", classes="pane-title")
-                        yield DataTable(id="network-table", cursor_type="row")
-                    with VerticalScroll(classes="right-pane"):
-                        yield Static("SYSTEM IMPACTS & ENVIRONMENT DIFFS", classes="pane-title")
-                        yield Static("", id="sysenv-detail")
-
-            with TabPane("5 History & Workflows", id="tab-workflows"):
-                with VerticalScroll(classes="full-pane"):
-                    yield Static("TOP COMMANDS, FAILURES & SHELL ALIAS RECOMMENDATIONS", classes="pane-title")
-                    yield Static("", id="workflows-panel")
-
-            with TabPane("6 Reports & Export", id="tab-reports"):
-                with VerticalScroll(classes="full-pane"):
-                    yield Static("DAILY SECURITY SUMMARY & STANDALONE HTML EXPORT", classes="pane-title")
-                    with Horizontal(classes="setting-row"):
-                        yield Button("Export HTML Report [e]", id="btn-export", variant="success")
-                        yield Button("Refresh Summary [r]", id="btn-refresh-rep", variant="primary")
-                    yield Static("", id="export-status")
-                    yield Static("", id="reports-summary")
-
-            with TabPane("7 Settings", id="tab-settings"):
-                with VerticalScroll(classes="full-pane"):
-                    yield Static("SHELLSENSE 2.0 LOCAL SETTINGS (~/.shellsense/config.json)", classes="pane-title")
-                    with Horizontal(classes="setting-row"):
-                        yield Label("Demo Simulation Mode [d]:", classes="setting-label")
-                        yield Switch(value=self.demo_running, id="sw-demo")
-                    with Horizontal(classes="setting-row"):
-                        yield Label("Alert Risk Threshold (0-100):", classes="setting-label")
-                        yield Input(value=str(self.config.get("alert_threshold", 45)), id="in-alert-thresh")
-                    with Horizontal(classes="setting-row"):
-                        yield Label("Entropy Threshold (bits/char):", classes="setting-label")
-                        yield Input(value=str(self.config.get("entropy_threshold", 4.2)), id="in-entropy-thresh")
-                    with Horizontal(classes="setting-row"):
-                        yield Label("Sudo Spike Threshold (count):", classes="setting-label")
-                        yield Input(value=str(self.config.get("sudo_spike_threshold", 3)), id="in-sudo-thresh")
-                    with Horizontal(classes="setting-row"):
-                        yield Button("Save Settings", id="btn-save-cfg", variant="primary")
-                        yield Button("Reset Behavior Baseline", id="btn-reset-base", variant="warning")
-                        yield Button("Clear Event Logs", id="btn-clear-logs", variant="error")
-                    yield Static("", id="settings-status")
-                    yield Static("LOCAL AI ADVISOR SETTINGS (100% Local & Free)", classes="pane-title")
-                    with Horizontal(classes="setting-row"):
-                        yield Label("AI Backend (auto/ollama/builtin):", classes="setting-label")
-                        yield Input(value=str(self.config.get("ai_backend", "auto")), id="in-ai-backend")
-                    with Horizontal(classes="setting-row"):
-                        yield Label("AI Model (auto or e.g. qwen2.5:1.5b):", classes="setting-label")
-                        yield Input(value=str(self.config.get("ai_model", "auto")), id="in-ai-model")
-                    with Horizontal(classes="setting-row"):
-                        yield Label("Local AI Endpoint (localhost):", classes="setting-label")
-                        yield Input(value=str(self.config.get("ai_endpoint", "http://127.0.0.1:11434")), id="in-ai-endpoint")
-
-            with TabPane("8 AI Advisor", id="tab-ai"):
+            with TabPane("2 AI Advisor", id="tab-ai"):
                 with Vertical(classes="full-pane"):
                     yield Static("LOCAL AI SECURITY ADVISOR — EXPLANATIONS, TIPS & GUIDE", classes="pane-title")
                     yield Static("Probing local AI backend...", id="ai-status-banner")
@@ -470,6 +404,65 @@ class ShellSenseApp(App[None]):
                             id="ai-output",
                         )
 
+            with TabPane("3 Security & Leaks", id="tab-security"):
+                with Horizontal(classes="split-row"):
+                    with Vertical(classes="left-pane"):
+                        yield Static("ALERTS, PAYLOADS & REDACTED SECRET LEAKS", classes="pane-title")
+                        yield DataTable(id="security-table", cursor_type="row")
+                    with VerticalScroll(classes="right-pane"):
+                        yield Static("ALERT FORENSICS", classes="pane-title")
+                        yield Static("Select a flagged event to inspect leak/payload details.", id="security-detail")
+
+            with TabPane("4 Typing & Habits", id="tab-behavior"):
+                with VerticalScroll(classes="full-pane"):
+                    yield Static("USER BEHAVIOR BASELINE VS CURRENT SESSION & KEYSTROKE DYNAMICS", classes="pane-title")
+                    yield Static("", id="behavior-panel")
+                    yield Static("TOP COMMANDS, FAILURES & SHELL ALIAS RECOMMENDATIONS", classes="pane-title")
+                    yield Static("", id="workflows-panel")
+
+            with TabPane("5 Sys / Net / Env", id="tab-sysnet"):
+                with Horizontal(classes="split-row"):
+                    with Vertical(classes="left-pane"):
+                        yield Static("OUTBOUND SOCKET CORRELATIONS", classes="pane-title")
+                        yield DataTable(id="network-table", cursor_type="row")
+                    with VerticalScroll(classes="right-pane"):
+                        yield Static("SYSTEM IMPACTS & ENVIRONMENT DIFFS", classes="pane-title")
+                        yield Static("", id="sysenv-detail")
+
+            with TabPane("6 Settings & Reports", id="tab-settings"):
+                with VerticalScroll(classes="full-pane"):
+                    yield Static("SHELLSENSE 2.0 LOCAL SETTINGS (~/.shellsense/config.json)", classes="pane-title")
+                    with Horizontal(classes="setting-row"):
+                        yield Label("Demo Simulation Mode [d]:", classes="setting-label")
+                        yield Switch(value=self.demo_running, id="sw-demo")
+                    with Horizontal(classes="setting-row"):
+                        yield Label("Alert Risk Threshold (0-100):", classes="setting-label")
+                        yield Input(value=str(self.config.get("alert_threshold", 45)), id="in-alert-thresh")
+                    with Horizontal(classes="setting-row"):
+                        yield Label("Entropy Threshold (bits/char):", classes="setting-label")
+                        yield Input(value=str(self.config.get("entropy_threshold", 4.2)), id="in-entropy-thresh")
+                    with Horizontal(classes="setting-row"):
+                        yield Label("Sudo Spike Threshold (count):", classes="setting-label")
+                        yield Input(value=str(self.config.get("sudo_spike_threshold", 3)), id="in-sudo-thresh")
+                    with Horizontal(classes="setting-row"):
+                        yield Button("Save Settings", id="btn-save-cfg", variant="primary")
+                        yield Button("Export Report [e]", id="btn-export", variant="success")
+                        yield Button("Reset Behavior Baseline", id="btn-reset-base", variant="warning")
+                        yield Button("Clear Event Logs", id="btn-clear-logs", variant="error")
+                    yield Static("", id="settings-status")
+                    yield Static("LOCAL AI ADVISOR SETTINGS (100% Local & Free)", classes="pane-title")
+                    with Horizontal(classes="setting-row"):
+                        yield Label("AI Backend (auto/ollama/builtin):", classes="setting-label")
+                        yield Input(value=str(self.config.get("ai_backend", "auto")), id="in-ai-backend")
+                    with Horizontal(classes="setting-row"):
+                        yield Label("AI Model (auto or e.g. qwen2.5:1.5b):", classes="setting-label")
+                        yield Input(value=str(self.config.get("ai_model", "auto")), id="in-ai-model")
+                    with Horizontal(classes="setting-row"):
+                        yield Label("Local AI Endpoint (localhost):", classes="setting-label")
+                        yield Input(value=str(self.config.get("ai_endpoint", "http://127.0.0.1:11434")), id="in-ai-endpoint")
+                    yield Static("", id="export-status")
+                    yield Static("", id="reports-summary")
+
         yield Footer()
 
     def on_mount(self) -> None:
@@ -492,6 +485,19 @@ class ShellSenseApp(App[None]):
 
         net = self.query_one("#network-table", DataTable)
         net.add_columns("PID", "Domain", "IP", "Port", "Proto", "Command")
+
+    def _visible_events(self) -> List[Dict[str, Any]]:
+        """Newest first, optionally only the alerts."""
+        newest = list(reversed(self.events[-200:]))
+        return [e for e in newest if e.get("is_alert")] if self.alerts_only else newest
+
+    def action_toggle_alerts(self) -> None:
+        self.alerts_only = not self.alerts_only
+        self.query_one("#feed-title", Static).update(
+            "ALERTS ONLY (press f for everything)" if self.alerts_only else "LIVE TERMINAL EVENT FEED (↑/↓ select)"
+        )
+        self.action_switch_tab("tab-monitor")
+        self._render_monitor()
 
     def _prepare_demo_queue(self) -> None:
         self._demo_pipeline = ShellSensePipeline(
@@ -593,16 +599,24 @@ class ShellSenseApp(App[None]):
             f"[dim]leaks[/] [bold #d65d5d]{leaks}[/]   "
             f"[dim]peak[/] [{_risk_style(max_r)}]{max_r}/100[/]   "
             f"{demo_tag}   "
+            f"[dim]typing[/] [bold]{self._typing_progress()}[/]   "
             f"[dim]{self.storage.root}[/]"
         )
         self.query_one("#status-strip", Static).update(text)
 
+    def _typing_progress(self) -> str:
+        learned = int(self.storage.load_profile().get("keystroke_baseline", {}).get("samples", 0))
+        return "learned" if learned >= LEARNING_SAMPLES else f"learning {learned} of {LEARNING_SAMPLES}"
+
     def _render_monitor(self) -> None:
         table = self.query_one("#monitor-table", DataTable)
         table.clear()
-        newest_first = list(reversed(self.events[-200:]))
+        newest_first = self._visible_events()
+        # Show the date too once the log covers more than one day
+        many_days = len({str(e.get("timestamp", ""))[:10] for e in self.events}) > 1
         for idx, ev in enumerate(newest_first):
-            ts_short = str(ev.get("timestamp", ""))[11:19] or str(ev.get("timestamp", ""))
+            stamp = str(ev.get("timestamp", ""))
+            ts_short = f"{stamp[5:10]} {stamp[11:16]}" if many_days else stamp[11:19] or stamp
             score = int(ev.get("scores", {}).get("overall_risk", 0))
             sev = str(ev.get("severity", "LOW"))
             cmd = str(ev.get("command", ""))
@@ -732,7 +746,7 @@ class ShellSenseApp(App[None]):
         ks_events = [e.get("keystroke_dynamics", {}) for e in self.events if e.get("keystroke_dynamics", {}).get("has_data")]
         latest_ks = ks_events[-1] if ks_events else {}
 
-        tbl = Table(title="Baseline vs Current Session", expand=True, border_style="#323238")
+        tbl = Table(title=f"Baseline vs Current Session (typing: {self._typing_progress()})", expand=True, border_style="#323238")
         tbl.add_column("Metric", style="#b4b2ac")
         tbl.add_column("Stored Baseline (~/.shellsense/profile.json)", style="#7fb069")
         tbl.add_column("Current Session / Latest", style="#e09f5a")
@@ -803,7 +817,9 @@ class ShellSenseApp(App[None]):
         self.query_one("#sysenv-detail", Static).update("\n".join(sys_env_lines[:40]))
 
     def _render_workflows(self) -> None:
-        hist_cmds = self.history_analyzer.load_bash_history()
+        # Never put real shell history on screen during a demo
+        demo = self.start_in_demo or self.demo_running
+        hist_cmds = [] if demo else self.history_analyzer.load_bash_history()
         analysis = self.history_analyzer.analyze(events=self.events, history_commands=hist_cmds)
 
         lines: List[str] = [
@@ -866,7 +882,7 @@ class ShellSenseApp(App[None]):
             return
         idx = int(row_key)
         if table_id == "monitor-table":
-            newest_first = list(reversed(self.events[-200:]))
+            newest_first = self._visible_events()
             if 0 <= idx < len(newest_first):
                 self._show_monitor_detail(newest_first[idx])
         elif table_id == "security-table":

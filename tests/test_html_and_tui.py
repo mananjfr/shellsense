@@ -38,7 +38,7 @@ def test_tui_navigation_demo_and_export(tmp_path: Path):
             assert len(app.events) >= 4
 
             # Switch through all 7 tabs with keys 1..7 and verify arrow keys & buttons
-            for key in ("2", "3", "4", "5", "6", "7", "1"):
+            for key in ("2", "3", "4", "5", "6", "1"):
                 await pilot.press(key)
                 await pilot.pause()
 
@@ -46,6 +46,8 @@ def test_tui_navigation_demo_and_export(tmp_path: Path):
             await pilot.pause()
 
             # Verify switching tabs after clicking a button on tab 6
+            await pilot.press("f")
+            assert app.alerts_only
             await pilot.press("6")
             await pilot.pause()
             await pilot.click("#btn-export")
@@ -53,7 +55,7 @@ def test_tui_navigation_demo_and_export(tmp_path: Path):
             assert app.last_report_path is not None
             assert app.last_report_path.exists()
 
-            await pilot.press("7")
+            await pilot.press("6")
             await pilot.pause()
             assert app.query_one("#main-tabs").active == "tab-settings"
             await pilot.click("#btn-save-cfg")

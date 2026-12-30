@@ -7,9 +7,9 @@ A local, privacy-first Linux terminal security and behavior analyzer with an int
 - **In-Memory Secret Redaction (`core/redactor.py`):** Masks API keys, tokens, auth headers, and high-entropy secrets before anything is written to disk.
 - **Explainable Risk & Behavior Engine (`core/risk_engine.py`, `core/behavior_engine.py`):** Scores commands (0-100) for dangerous flags, `sudo` spikes, remote pipe-to-shell scripts, payload obfuscation, and baseline anomalies.
 - **Environment, Network & System Monitors (`core/env_monitor.py`, `core/network_correlator.py`, `core/system_impact.py`):** Detects `PATH` hijacking, `LD_PRELOAD` injection, raw IP/unusual-port connections, and changes to users, `sudoers`, `sshd`, or services.
-- **Keystroke Dynamics & Workflow Insights (`core/keystroke_dynamics.py`, `core/history_workflows.py`, `native/shellsense_helper.c`):** Includes a transparent `--pty` pass-through wrapper (`shellsense_helper --pty`) that measures typing speed, inter-key interval, and backspace rate at the Bash prompt (pausing automatically during `sudo`, `vim`, or `ssh` and never storing typed characters) to flag paste-burst inputs, plus suggests shell aliases for repeated workflows.
+- **Keystroke Dynamics & Workflow Insights (`core/keystroke_dynamics.py`, `core/history_workflows.py`, `native/shellsense_helper.c`):** Includes a transparent `--pty` pass-through wrapper (`shellsense_helper --pty`) that measures typing speed, inter-key interval, and backspace rate at the Bash prompt (pausing automatically during `sudo`, `vim`, or `ssh` and never storing typed characters) to flag pasted input and, after learning 20 commands, a typing speed very unlike your own (a hint, not proof of who is typing), plus suggests shell aliases for repeated workflows.
 - **100% Local AI Advisor (`core/ai_advisor.py`):** Supports local Ollama models, local `llama-server` (GGUF), or a zero-dependency built-in offline engine — all strictly restricted to localhost.
-- **Interactive TUI & Standalone HTML Reports (`tui/app.py`, `core/html_exporter.py`):** 8-tab dashboard plus self-contained HTML security report export.
+- **Interactive TUI & Standalone HTML Reports (`tui/app.py`, `core/html_exporter.py`):** 6-tab dashboard plus self-contained HTML security report export.
 
 ## Installation
 ```bash
@@ -17,23 +17,30 @@ git clone https://github.com/mananjfr/shellsense.git
 cd shellsense
 bash install.sh
 ```
+Open a new terminal and type `shellsense`.
 
-To enable real-time Bash monitoring (and optional live keystroke timing), add this to `~/.bashrc`:
-```bash
-if [[ $- == *i* ]] && [[ -z "${SHELLSENSE_PTY:-}" ]] && [[ -t 0 ]] && [[ -t 1 ]] && [[ -x "$HOME/.shellsense/bin/shellsense_helper" ]]; then
-    exec "$HOME/.shellsense/bin/shellsense_helper" --pty
-fi
-export SHELLSENSE_REPO_DIR="/path/to/shellsense"
-source "/path/to/shellsense/hooks/shellsense_hook.sh"
-```
+**The installer adds a block to `~/.bashrc`, so every new Bash terminal is watched, also after a restart.**
+Secrets are hidden before anything is saved, and data stays in `~/.shellsense`. Keep the cloned folder where it is.
+
+- `bash install.sh --no-watch`: get the command without automatic watching
+- `bash install.sh --uninstall`: remove ShellSense, its data and the `~/.bashrc` block
 
 ## Dashboard Keyboard Shortcuts
-- `1`–`8`: Switch between the 8 dashboard tabs
+- `1`–`6`: Switch tabs (AI Advisor is `2`)
+- `f`: Show only alerts
 - `a`: Explain the selected command using Local AI
 - `e`: Export standalone HTML report
 - `d`: Toggle Demo Simulation replay (`demo:on` / `demo:off`)
 - `r`: Refresh dashboard from local logs
 - `q`: Quit dashboard
+
+## Try it without installing
+```bash
+./try.sh watch       # a terminal that is watched until you type exit
+./try.sh dashboard   # see what was caught
+./try.sh demo        # sample data
+./try.sh reset       # forget everything recorded
+```
 
 ## Usage
 ```bash

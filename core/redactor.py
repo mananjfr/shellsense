@@ -52,6 +52,14 @@ INLINE_ENV_SECRET_RE = re.compile(
     r"=(['\"]?)([^\s'\";|&]+)\2"
 )
 
+# Tools that take a password straight after -p, with or without a space
+TOOL_PASSWORD_RE = re.compile(
+    r"(\b(?:mysql|mysqldump|mysqladmin|mariadb|mariadb-dump)\b[^\n;&|]*?\s-p"
+    r"|\bsshpass\b[^\n;&|]*?\s-p[ \t]*"
+    r"|\b(?:docker|podman)\s+login\b[^\n;&|]*?\s-p[ \t]*)"
+    r"('[^']*'|\"[^\"]*\"|[^\s'\";|&]+)"
+)
+
 # Env / stdout exposure commands
 ENV_EXPOSURE_PATTERNS: List[Tuple[str, re.Pattern[str]]] = [
     ("env_dump", re.compile(r"^\s*(?:sudo\s+)?(?:env|printenv)(?:\s|$)")),
@@ -255,6 +263,16 @@ class SecretRedactor:
             return f"{var_name}={quote}{REDACTED_TOKEN}{quote}"
 
         masked = INLINE_ENV_SECRET_RE.sub(_inline_env_sub, masked)
+
+        # 6b. Passwords passed to mysql, sshpass and docker login
+        def _tool_password_sub(match: re.Match[str]) -> str:
+            val = match.group(2).strip("'\"")
+            if not val or REDACTED_TOKEN in val or val.startswith("$"):
+                return match.group(0)
+            add_finding("tool_password", "Password passed on the command line", entropy=shannon_entropy(val))
+            return f"{match.group(1)}{REDACTED_TOKEN}"
+
+        masked = TOOL_PASSWORD_RE.sub(_tool_password_sub, masked)
 
         # 7. High-entropy tokens on remaining non-path arguments (16+ chars, entropy > 4.2)
         masked = self._redact_high_entropy_tokens(masked, add_finding)

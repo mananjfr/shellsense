@@ -131,7 +131,7 @@ def test_tui_settings_validation_rejects_out_of_range(tmp_path: Path):
         storage = LocalStorage(base_dir=tmp_path)
         app = ShellSenseApp(storage=storage, start_in_demo=False, poll_interval=10.0)
         async with app.run_test(size=(120, 36)) as pilot:
-            await pilot.press("7")
+            await pilot.press("6")
             await pilot.pause()
             app.query_one("#in-alert-thresh").value = "999"
             await pilot.click("#btn-save-cfg", offset=(5, 1))

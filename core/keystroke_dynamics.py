@@ -9,7 +9,20 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from statistics import median
 from typing import Any, Dict, List, Optional
+
+
+PASTE_KPS = 25.0        # nobody types this fast: the text was pasted or scripted
+PASTE_MIN_KEYS = 12
+MIN_KEYS_TO_LEARN = 8   # very short commands say little about typing rhythm
+LEARNING_SAMPLES = 20   # commands needed before "unlike you" warnings start
+WINDOW = 5              # recent commands judged together, so one odd line is ignored
+FASTER, SLOWER = 1.4, 0.65
+
+
+def is_paste(keys_per_sec: float, total_keys: int) -> bool:
+    return keys_per_sec > PASTE_KPS and total_keys >= PASTE_MIN_KEYS
 
 
 @dataclass
@@ -99,46 +112,27 @@ class KeystrokeDynamicsAnalyzer:
         factors: List[str] = []
         points = 0
 
-        # Compare against stored baseline if mature (>= 5 samples)
-        if baseline and int(baseline.get("samples", 0)) >= 5:
-            base_kps = float(baseline.get("avg_keys_per_sec", 0.0))
-            base_iki = float(baseline.get("avg_iki_ms", 0.0))
-            base_corr = float(baseline.get("avg_correction_rate", 0.0))
+        pasted = is_paste(keys_per_sec, total_keys)
+        samples = int(baseline.get("samples", 0)) if baseline else 0
 
-            if base_kps > 0:
-                ratio = keys_per_sec / base_kps
-                if ratio >= 2.2:
-                    points += 35
+        if pasted:
+            points += 35
+            factors.append(f"+35 pasted or script-typed text ({total_keys} characters at once)")
+        elif samples >= LEARNING_SAMPLES and total_keys >= MIN_KEYS_TO_LEARN:
+            usual = float(baseline.get("avg_keys_per_sec", 0.0))
+            recent = [float(x) for x in baseline.get("window", [])][-(WINDOW - 1):] + [keys_per_sec]
+            if usual > 0 and len(recent) >= WINDOW:
+                ratio = median(recent) / usual
+                if ratio >= FASTER or ratio <= SLOWER:
+                    points += 50
+                    word = "faster" if ratio > 1 else "slower"
                     factors.append(
-                        f"+35 paste/automated burst speed ({keys_per_sec:.1f} vs {base_kps:.1f} keys/s baseline)"
+                        f"+50 typing much {word} than you usually do "
+                        f"({median(recent):.1f} vs {usual:.1f} keys/s over {WINDOW} commands)"
                     )
-                elif ratio <= 0.4:
-                    points += 20
-                    factors.append(
-                        f"+20 unusually slow typing ({keys_per_sec:.1f} vs {base_kps:.1f} keys/s baseline)"
-                    )
-
-            if base_iki > 0 and abs(avg_iki_ms - base_iki) / base_iki > 0.75:
-                points += 20
-                factors.append(
-                    f"+20 inter-key interval shift ({avg_iki_ms:.0f}ms vs {base_iki:.0f}ms baseline)"
-                )
-
-            if correction_rate - base_corr > 20.0:
+            if correction_rate - float(baseline.get("avg_correction_rate", 0.0)) > 20.0:
                 points += 15
-                factors.append(
-                    f"+15 elevated correction rate ({correction_rate:.1f}% vs {base_corr:.1f}% baseline)"
-                )
-        else:
-            # Heuristic checks when baseline is still warming up
-            if keys_per_sec > 25.0 and total_keys >= 12:
-                points += 30
-                factors.append(
-                    f"+30 sudden paste or script-injected burst ({keys_per_sec:.1f} keys/s)"
-                )
-            elif correction_rate > 35.0 and total_keys >= 8:
-                points += 15
-                factors.append(f"+15 high backspace/correction rate ({correction_rate:.1f}%)")
+                factors.append(f"+15 far more corrections than usual ({correction_rate:.0f}%)")
 
         return KeystrokeMetrics(
             has_data=True,
@@ -157,24 +151,24 @@ class KeystrokeDynamicsAnalyzer:
         """Incrementally update baseline moving average without storing key characters."""
         if not metrics.has_data:
             return baseline
+        # Pastes are not typing, and tiny commands are mostly noise
+        if is_paste(metrics.keys_per_sec, metrics.total_keys) or metrics.total_keys < MIN_KEYS_TO_LEARN:
+            return baseline
         samples = int(baseline.get("samples", 0))
+        usual = float(baseline.get("avg_keys_per_sec", 0.0))
+        window = (list(baseline.get("window", [])) + [round(metrics.keys_per_sec, 3)])[-WINDOW:]
+        # Once learned, never absorb a very different rhythm (it may be someone else)
+        if samples >= LEARNING_SAMPLES and usual > 0 and not SLOWER < metrics.keys_per_sec / usual < FASTER:
+            return {**baseline, "window": window}
         new_samples = samples + 1
-        updated = {
+
+        def mean(key: str, value: float) -> float:
+            return round((float(baseline.get(key, 0.0)) * samples + value) / new_samples, 3)
+
+        return {
             "samples": new_samples,
-            "avg_keys_per_sec": round(
-                ((float(baseline.get("avg_keys_per_sec", 0.0)) * samples) + metrics.keys_per_sec)
-                / new_samples,
-                3,
-            ),
-            "avg_iki_ms": round(
-                ((float(baseline.get("avg_iki_ms", 0.0)) * samples) + metrics.avg_iki_ms)
-                / new_samples,
-                3,
-            ),
-            "avg_correction_rate": round(
-                ((float(baseline.get("avg_correction_rate", 0.0)) * samples) + metrics.correction_rate_pct)
-                / new_samples,
-                3,
-            ),
+            "avg_keys_per_sec": mean("avg_keys_per_sec", metrics.keys_per_sec),
+            "avg_iki_ms": mean("avg_iki_ms", metrics.avg_iki_ms),
+            "avg_correction_rate": mean("avg_correction_rate", metrics.correction_rate_pct),
+            "window": window,
         }
-        return updated

@@ -19,6 +19,7 @@ from core.ai_advisor import (
 )
 from core.html_exporter import HTMLExporter
 from core.storage import LocalStorage
+from demo.months import build_months
 from demo.simulate_events import run_demo_simulation
 from tui.app import run_tui
 
@@ -32,6 +33,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--demo",
         action="store_true",
         help="Populate safe simulated events and launch the TUI",
+    )
+    parser.add_argument(
+        "--demo-months",
+        action="store_true",
+        help="Show the dashboard filled with three months of made-up use",
     )
     parser.add_argument(
         "--simulate-only",
@@ -152,6 +158,17 @@ def main(argv: list[str] | None = None) -> int:
         results = run_demo_simulation(storage=storage, clear_existing=True, resolve_dns=False)
         alerts = sum(1 for r in results if r.get("is_alert"))
         print(f"Simulated {len(results)} events ({alerts} alerts) -> {storage.events_path}")
+        return 0
+
+    if args.demo_months:
+        months = LocalStorage(base_dir=storage.root / "demo-months")
+        config = storage.load_config()
+        if "qwen3:1.7b" in list_available_local_models(storage=months)["ollama"]:
+            config.update(ai_backend="ollama", ai_model="qwen3:1.7b")
+        months.save_config(config)
+        print("Preparing three months of sample data...")
+        build_months(months)
+        run_tui(start_in_demo=True, storage=months)
         return 0
 
     if args.demo:

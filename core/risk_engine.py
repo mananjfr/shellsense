@@ -20,10 +20,32 @@ SENSITIVE_PATHS: List[Tuple[str, str, int]] = [
     (r"/var/log(?:/|\b)", "/var/log", 15),
 ]
 
+# A single pipe into a shell, or into an interpreter that runs what it reads
+_PIPE_INTO_RUNNER = (
+    r"(?<!\|)\|(?!\|)\s*(?:sudo(?:\s+-\S+)*\s+)?(?:\S*/)?"
+    r"(?:(?:ba|z|da)?sh\b|(?:python[23]?|perl|ruby|node)(?:\s+-)?\s*(?=$|[;&|]))"
+)
+
 REMOTE_EXEC_RE = re.compile(
-    r"(?i)(?:\b(?:curl|wget|fetch)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba)?sh\b|"
-    r"\b(?:ba)?sh\s+<\(\s*(?:curl|wget)\b|"
-    r"\b(?:curl|wget)\b[^\n]*(?:-o|-O)\s*-\s*\|\s*(?:ba)?sh\b)"
+    r"(?i)(?:\b(?:curl|wget|fetch)\b[^\n]*" + _PIPE_INTO_RUNNER + r"|"
+    r"\b(?:ba)?sh\s+<\(\s*(?:curl|wget)\b)"
+)
+
+DECODE_TO_RUNNER_RE = re.compile(
+    r"(?i)\b(?:base64\b[^\n]*(?:-d|--decode)|xxd\s+-r|openssl\s+enc\b[^\n]*-d)\b[^\n]*" + _PIPE_INTO_RUNNER
+)
+
+# rm aimed at the whole system or the whole home folder
+RM_EVERYTHING_RE = re.compile(
+    r"\brm\b[^\n;&|]*\s[\"']?(?:/|~|\$HOME|\$\{HOME\})/?\*?[\"']?(?=\s*(?:$|[;&|])|\s)"
+)
+
+FIND_DELETE_RE = re.compile(r"\bfind\b[^\n;&|]*\s(?:-delete\b|-exec\s+rm\b)")
+FIND_BROAD_RE = re.compile(r"\bfind\s+(?:/|~|\$HOME|/home|/etc|/var|/usr)/?(?=\s)")
+
+HISTORY_TAMPER_RE = re.compile(
+    r"(?:\bhistory\s+-[a-z]*c|\bunset\s+HISTFILE\b|\bHISTFILE=/dev/null|\bHIST(?:FILE)?SIZE=0\b|"
+    r"\b(?:rm|shred|truncate)\b[^\n;&|]*\.bash_history)"
 )
 
 REVERSE_SHELL_RE = re.compile(
@@ -137,8 +159,18 @@ class RiskEngine:
             r"\brm\b[^\n]*(?:-(?:[a-zA-Z]*r[a-zA-Z]*f|[a-zA-Z]*f[a-zA-Z]*r)|(?:-r|--recursive)\s+[^\n]*(?:-f|--force)|(?:-f|--force)\s+[^\n]*(?:-r|--recursive))",
             cmd,
         ):
-            pts = 35 if re.search(r"\s/(?:\*|\s|$)", cmd) or sensitive_paths_hit else 20
-            add(pts, "destructive recursive deletion (rm -rf)", "destructive")
+            if RM_EVERYTHING_RE.search(cmd):
+                add(50, "deletes the whole system or home folder (rm -rf)", "destructive")
+            else:
+                pts = 35 if sensitive_paths_hit else 20
+                add(pts, "destructive recursive deletion (rm -rf)", "destructive")
+
+        if FIND_DELETE_RE.search(cmd):
+            pts = 50 if FIND_BROAD_RE.search(cmd) else 20
+            add(pts, "bulk file deletion (find -delete)", "destructive")
+
+        if HISTORY_TAMPER_RE.search(cmd):
+            add(45, "erases or disables command history", "defense_evasion")
 
         if re.search(r"\b(?:mkfs(?:\.[a-z0-9]+)?|shred|wipefs)\b", cmd) or re.search(
             r"\bdd\b[^\n]*\bof=/dev/", cmd
@@ -148,7 +180,7 @@ class RiskEngine:
         # 5. Remote script execution & reverse shells
         is_remote_exec = bool(REMOTE_EXEC_RE.search(cmd))
         if is_remote_exec:
-            add(40, "remote script execution (pipe to shell)", "remote_exec")
+            add(50, "remote script execution (pipe to shell)", "remote_exec")
 
         if REVERSE_SHELL_RE.search(cmd):
             add(50, "reverse shell / socket redirection pattern", "reverse_shell")
@@ -166,6 +198,10 @@ class RiskEngine:
         if EVAL_EXEC_RE.search(cmd):
             has_payload_obfuscation = True
             add(20, "dynamic inline code evaluation", "obfuscation")
+
+        if DECODE_TO_RUNNER_RE.search(cmd):
+            has_payload_obfuscation = True
+            add(30, "hidden (encoded) text run as a command", "obfuscation")
 
         if re.search(r"(?i)\b(?:xxd\s+-r|openssl\s+enc\s+-d)\b", cmd):
             has_payload_obfuscation = True

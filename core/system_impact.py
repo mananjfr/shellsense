@@ -13,7 +13,11 @@ SERVICE_CMD_RE = re.compile(
     r"\b(?:systemctl|service|svcadm|rc-service)\s+(?:start|stop|restart|reload|enable|disable|mask|daemon-reload)\b"
 )
 SSHD_RE = re.compile(r"\bsshd\b|/etc/ssh/sshd_config\b")
-ACCOUNT_MOD_RE = re.compile(r"\b(?:useradd|usermod|userdel|groupadd|adduser|passwd|visudo|chsh)\b")
+# Only when run as a command, so reading /etc/passwd or "man passwd" does not count
+ACCOUNT_MOD_RE = re.compile(
+    r"(?:^|[;&|(]\s*)(?:(?:sudo|doas)(?:\s+-\S+)*\s+)?(?:\S*/)?"
+    r"(?:useradd|usermod|userdel|groupadd|adduser|deluser|passwd|visudo|chsh)(?=$|[\s;&|)])"
+)
 PROCESS_KILL_RE = re.compile(r"\b(?:kill|pkill|killall)\b")
 MOUNT_RE = re.compile(r"\b(?:mount|umount|losetup)\b")
 CONTAINER_PRIV_RE = re.compile(r"\bdocker\b[^\n]*(?:--privileged|-v\s+/:/|--pid=host|--net=host)")

@@ -201,7 +201,7 @@ def test_tui_ai_advisor_tab_and_shortcut(tmp_path: Path):
             assert len(app.events) >= 4
 
             # Press '8' to open AI Advisor tab
-            await pilot.press("8")
+            await pilot.press("2")
             await pilot.pause(0.3)
             assert app.query_one("#main-tabs").active == "tab-ai"
 

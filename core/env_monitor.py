@@ -123,7 +123,12 @@ class EnvMonitor:
             "LD_PRELOAD", current.get("LD_PRELOAD", "")
         )
         base_preload = self.baseline.get("LD_PRELOAD", "")
-        if effective_preload and effective_preload != base_preload:
+        unsafe_preload = any(
+            seg.startswith(("/tmp/", "/var/tmp/", "/dev/shm/", "./"))
+            for seg in re.split(r"[:\s]+", effective_preload)
+        )
+        # A library in a temporary folder is suspect even if it was there from the start
+        if effective_preload and (effective_preload != base_preload or unsafe_preload):
             ld_injection = True
             pts = 45
             reason = f"LD_PRELOAD injection detected ({effective_preload})"

@@ -94,10 +94,26 @@ class ShellSensePipeline:
             epoch_ts = time.time()
         source = str(raw_event.get("source") or "shell_hook")
 
+        # The bash hook starts a new process per command, so reload what came before
+        session_id = str(pid_int) if source == "bash_hook" and pid_int else None
+        if session_id:
+            saved_env = self.behavior_engine.load_session(session_id).get("env") or {}
+            self.env_monitor = EnvMonitor(saved_env.get("baseline"))
+            self.env_monitor.last_seen.update(saved_env.get("last_seen") or {})
+            last = self.behavior_engine.profile.get("last_sensitive") or {}
+            if last.get("session") == session_id:
+                self.network_correlator.record_sensitive_access([last["path"]], ts=last["ts"])
+
         # STAGE 2: Command risk, privilege, sensitive paths & payload obfuscation
         risk_res = self.risk_engine.analyze(safe_command)
         if risk_res.sensitive_paths_hit:
             self.network_correlator.record_sensitive_access(risk_res.sensitive_paths_hit, ts=epoch_ts)
+            if session_id:
+                self.behavior_engine.profile["last_sensitive"] = {
+                    "session": session_id,
+                    "path": risk_res.sensitive_paths_hit[0],
+                    "ts": epoch_ts,
+                }
 
         # STAGE 3: Environment monitor (PATH, LD_PRELOAD, LD_LIBRARY_PATH)
         env_res = self.env_monitor.analyze(safe_command, safe_env)
@@ -125,6 +141,12 @@ class ShellSensePipeline:
             uses_sudo=risk_res.uses_sudo,
             update_profile=update_profile,
         )
+
+        if session_id and update_profile:
+            self.behavior_engine.save_session(
+                session_id,
+                env={"baseline": self.env_monitor.baseline, "last_seen": self.env_monitor.last_seen},
+            )
 
         # STAGE 7: Privacy-preserving keystroke dynamics
         ks_baseline = self.behavior_engine.profile.get("keystroke_baseline", {})
@@ -194,6 +216,8 @@ class ShellSensePipeline:
             alert_title = "REMOTE SCRIPT EXECUTION"
         elif net_res.raw_ip_destination or net_res.post_sensitive_access:
             alert_title = "SUSPICIOUS OUTBOUND NETWORK"
+        elif ks_res.anomaly_score >= alert_threshold:
+            alert_title = "UNUSUAL TYPING"
         elif overall_risk >= alert_threshold:
             alert_title = f"{overall_severity} RISK COMMAND"
 

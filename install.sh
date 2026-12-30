@@ -5,12 +5,35 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SHELLSENSE_DIR="${SHELLSENSE_HOME:-$HOME/.shellsense}"
 VENV_DIR="${SHELLSENSE_DIR}/venv"
 WITH_AI=0
+WATCH=1
+UNINSTALL=0
+BASHRC="$HOME/.bashrc"
+START="# >>> shellsense >>>"
+END="# <<< shellsense <<<"
 
 for arg in "$@"; do
     case "${arg}" in
         --with-ai) WITH_AI=1 ;;
+        --no-watch) WATCH=0 ;;
+        --uninstall) UNINSTALL=1 ;;
     esac
 done
+
+# Take out any block a previous install added (and nothing else)
+remove_block() {
+    if [[ -f "$BASHRC" ]] && grep -qF "$START" "$BASHRC" && grep -qF "$END" "$BASHRC"; then
+        sed -i "/^${START}\$/,/^${END}\$/d" "$BASHRC"
+    fi
+}
+
+if [[ "$UNINSTALL" -eq 1 ]]; then
+    remove_block
+    if [[ -x "$SHELLSENSE_DIR/bin/shellsense" ]]; then
+        rm -rf "$SHELLSENSE_DIR"
+    fi
+    echo "ShellSense removed. Open a new terminal to finish."
+    exit 0
+fi
 
 echo "[ShellSense 2.0] Setting up local directories under ${SHELLSENSE_DIR}..."
 mkdir -p "${SHELLSENSE_DIR}/reports" "${SHELLSENSE_DIR}/bin" "${SHELLSENSE_DIR}/models"
@@ -81,17 +104,27 @@ if [[ "${WITH_AI}" -eq 1 ]]; then
     "${PYTHON_BIN}" "${REPO_DIR}/shellsense.py" --setup-ai || true
 fi
 
+remove_block
+{
+    echo "$START"
+    echo "export PATH=\"${SHELLSENSE_DIR}/bin:\$PATH\""
+    if [[ "$WATCH" -eq 1 ]]; then
+        cat <<RC
+if [[ \$- == *i* && -z "\${SHELLSENSE_PTY:-}" && -t 0 && -t 1 && -x "${SHELLSENSE_DIR}/bin/shellsense_helper" ]]; then
+    SHELL="\$BASH" exec "${SHELLSENSE_DIR}/bin/shellsense_helper" --pty
+fi
+export SHELLSENSE_REPO_DIR="${REPO_DIR}"
+source "${REPO_DIR}/hooks/shellsense_hook.sh"
+RC
+    fi
+    echo "$END"
+} >> "$BASHRC"
+
 echo ""
 echo "[ShellSense 2.0] Setup complete!"
-echo "Add the following line to your ~/.bashrc to enable real-time monitoring:"
-echo ""
-echo "  export SHELLSENSE_REPO_DIR=\"${REPO_DIR}\" && source \"${REPO_DIR}/hooks/shellsense_hook.sh\""
-echo ""
-echo "Launch the TUI dashboard with:"
-echo "  \"${SHELLSENSE_DIR}/bin/shellsense\""
-echo "  # or with safe simulated demo events:"
-echo "  \"${SHELLSENSE_DIR}/bin/shellsense\" --demo"
-echo ""
-echo "Enable/update the free local Ollama LLM (runs 100% offline):"
-echo "  \"${SHELLSENSE_DIR}/bin/shellsense\" --setup-ai"
-echo "  \"${SHELLSENSE_DIR}/bin/shellsense\" --ai-summary"
+echo "Open a NEW terminal, then type:   shellsense"
+if [[ "$WATCH" -eq 1 ]]; then
+    echo "Every new Bash terminal is now watched, also after a restart."
+    echo "Secrets are hidden before saving, and everything stays in ${SHELLSENSE_DIR}."
+fi
+echo "Remove it any time with:   bash \"${REPO_DIR}/install.sh\" --uninstall"

@@ -101,6 +101,9 @@ class BehaviorEngine:
                     for mk, mv in mapping.items()
                     if isinstance(mv, int) and not isinstance(mv, bool) and mv >= 0
                 }
+        for k in ("sessions", "last_sensitive"):
+            if isinstance(loaded.get(k), dict):
+                self.profile[k] = loaded[k]
         if isinstance(loaded.get("keystroke_baseline"), dict):
             self.profile["keystroke_baseline"] = loaded["keystroke_baseline"]
 
@@ -111,6 +114,33 @@ class BehaviorEngine:
         self.session_sudo_count = 0
         self.recent_sudo_window = []
         self.last_base_command = ""
+        if self.storage is not None:
+            self.storage.save_profile(self.profile)
+
+    def load_session(self, session_id: str) -> Dict[str, Any]:
+        """Restore one terminal's recent history (the hook runs a new process per command)."""
+        saved = self.profile.get("sessions", {}).get(session_id)
+        if not isinstance(saved, dict):
+            saved = {}
+        self.session_command_count = int(saved.get("command_count", 0))
+        self.session_sudo_count = int(saved.get("sudo_count", 0))
+        self.recent_sudo_window = [bool(x) for x in saved.get("recent_sudo", [])]
+        self.last_base_command = str(saved.get("last_base_command", ""))
+        return saved
+
+    def save_session(self, session_id: str, env: Optional[Dict[str, Any]] = None) -> None:
+        """Store this terminal's recent history, keeping only the 20 latest terminals."""
+        sessions = self.profile.setdefault("sessions", {})
+        sessions.pop(session_id, None)
+        sessions[session_id] = {
+            "command_count": self.session_command_count,
+            "sudo_count": self.session_sudo_count,
+            "recent_sudo": self.recent_sudo_window,
+            "last_base_command": self.last_base_command,
+            "env": env or {},
+        }
+        for old in list(sessions)[:-20]:
+            del sessions[old]
         if self.storage is not None:
             self.storage.save_profile(self.profile)
 
@@ -186,6 +216,10 @@ class BehaviorEngine:
                     f"+35 sudo frequency spike ({recent_sudos} in last {len(self.recent_sudo_window)} cmds, "
                     f"{self.session_sudo_count} in session vs {baseline_sudo_rate * 100:.1f}% baseline)"
                 )
+
+        # Something merely new is worth noting, but is not by itself an alarm
+        if not uses_sudo:
+            points = min(points, 30)
 
         # Update baseline
         if update_profile and base_cmd:

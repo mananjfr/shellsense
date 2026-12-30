@@ -141,7 +141,10 @@ class LocalStorage:
 
     def save_profile(self, profile: Dict[str, Any]) -> None:
         """Save user baseline profile to profile.json."""
-        self.profile_path.write_text(json.dumps(profile, indent=2), encoding="utf-8")
+        # Write then rename, so a second terminal never reads a half-written file
+        tmp = self.profile_path.with_name(f"profile.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps(profile, indent=2), encoding="utf-8")
+        os.replace(tmp, self.profile_path)
 
     def reset_profile(self) -> None:
         """Delete or reset the stored user baseline profile."""
